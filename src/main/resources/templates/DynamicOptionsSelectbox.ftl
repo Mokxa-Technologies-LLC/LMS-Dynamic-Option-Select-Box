@@ -97,6 +97,11 @@
                     multiple: "${element.properties.multiple!}",
                     buttonPrimary: "${element.properties.buttonPrimary!}",
                     buttonInlineStyle: "${element.properties.buttonInlineStyle!}",
+                    ajaxLoading: "${element.properties.ajaxLoading!'false'}",
+                    minTermLength: parseInt("${element.properties.minTermLength!'3'}", 10),
+                    ajaxDelay: 300,
+                    nonce: "${nonceList!}",
+                    listId: "${element.properties.listId!}",
                     <#if requestParams??>requestParams:${requestParams},</#if>
                     <#if additionalFields??>additionalFields: "${additionalFields}"</#if>
                 });
@@ -279,5 +284,17 @@
             right: auto;
             width: 100%;
         }
+    }
+
+
+    .dynamicselect_addbutton .chosen-container-multi .chosen-choices .search-field {
+        width: 100% !important;
+        float: none !important;
+    }
+
+    .dynamicselect_addbutton .chosen-container-multi .chosen-choices .search-field input {
+        width: 100% !important;
+        min-width: 150px !important;
+        box-sizing: border-box !important;
     }
 </style>

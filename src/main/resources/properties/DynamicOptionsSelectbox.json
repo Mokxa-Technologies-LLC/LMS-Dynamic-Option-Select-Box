@@ -67,7 +67,28 @@
             "type":"selectbox",
             "required":"True",
             "options_ajax":"[CONTEXT_PATH]/web/json/console/app[APP_PATH]/datalist/options"
-         },       
+         },
+          {
+             "name": "ajaxLoading",
+             "label": "Enable AJAX Loading",
+             "type": "checkbox",
+             "value": "false",
+             "options": [
+                {
+                   "value": "true",
+                   "label": ""
+                }
+             ]
+          },
+          {
+             "name": "minTermLength",
+             "label": "Minimum Search Characters",
+             "type": "textfield",
+             "value": "3",
+             "control_field": "ajaxLoading",
+             "control_value": "true",
+             "control_use_regex": "false"
+          },
          {
             "name":"requestParams",
             "label":"@@form.dynamicoptionsselectbox.requestParam@@",

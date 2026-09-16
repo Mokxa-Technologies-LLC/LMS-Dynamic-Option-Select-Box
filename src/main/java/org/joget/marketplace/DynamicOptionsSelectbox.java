@@ -63,7 +63,7 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
 
     @Override
     public String getVersion() {
-        return "8.0.4";
+        return "8.0.4-Custom";
     }
 
     @Override
@@ -112,12 +112,39 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
         dataModel.put("values", values);
 
         // set options
-        Collection<Map> optionMap = getOptionMap(valueArray, formData);
+//        Collection<Map> optionMap = getOptionMap(valueArray, formData);
+//        dataModel.put("options", optionMap);
+
+        boolean ajaxLoading = "true".equalsIgnoreCase(getPropertyString("ajaxLoading"));
+
+        Collection<Map> optionMap;
+
+        if (ajaxLoading) {
+            optionMap = getSelectedOptionMap(valueArray, formData);
+        } else {
+            optionMap = getOptionMap(valueArray, formData);
+        }
+
         dataModel.put("options", optionMap);
+        dataModel.put("ajaxLoading", ajaxLoading);
 
         AppDefinition appDef = AppUtil.getCurrentAppDefinition();
         dataModel.put("appId", appDef.getAppId());
         dataModel.put("appVersion", appDef.getVersion().toString());
+
+        String paramName = FormUtil.getElementParameterName(this);
+        String nonceList = SecurityUtil.generateNonce(
+                new String[]{
+                        "DynamicOptionsSelectboxAjax",
+                        appDef.getAppId(),
+                        appDef.getVersion().toString(),
+                        paramName,
+                        getPropertyString("listId")
+                },
+                1
+        );
+
+        dataModel.put("nonceList", nonceList);
 
         Object requestParamsProperty = getProperty("requestParams");
         if (requestParamsProperty != null && requestParamsProperty instanceof Object[]) {
@@ -232,7 +259,14 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
             //check & remove invalid data from values
             Collection<String> newValues = new ArrayList<String>();
             Set<String> allValues = new HashSet<String>();
-            Collection<Map> optionMap = getOptionMap(paramValues, formData);
+            Collection<Map> optionMap;
+
+            if ("true".equalsIgnoreCase(getPropertyString("ajaxLoading"))) {
+                optionMap = getSelectedOptionMap(paramValues, formData);
+            } else {
+                optionMap = getOptionMap(paramValues, formData);
+            }
+
             for (Map option : optionMap) {
                 if (option.containsKey(FormUtil.PROPERTY_VALUE)) {
                     allValues.add(option.get(FormUtil.PROPERTY_VALUE).toString());
@@ -256,9 +290,10 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
   public Collection<Map> getOptionMap(String[] valueArray, FormData formData){
         Collection<Map> options = new ArrayList<Map>();
         // add empty option
-        Map optionEmpty = new HashMap();
-        optionEmpty.put("", "");
-        optionEmpty.put("", "");
+      Map optionEmpty = new HashMap();
+      optionEmpty.put(FormUtil.PROPERTY_VALUE, "");
+      optionEmpty.put(FormUtil.PROPERTY_LABEL, "");
+      options.add(optionEmpty);
         options.add(optionEmpty);
         DataListCollection rows = getDataListCollection(valueArray, formData);
         if (rows != null && !rows.isEmpty()) {
@@ -278,7 +313,41 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
         return options;
     }
 
+    public Collection<Map> getSelectedOptionMap(String[] valueArray, FormData formData) {
+        Collection<Map> options = new ArrayList<Map>();
+
+        Map emptyOption = new HashMap();
+        emptyOption.put(FormUtil.PROPERTY_VALUE, "");
+        emptyOption.put(FormUtil.PROPERTY_LABEL, "");
+        options.add(emptyOption);
+
+        if (valueArray == null || valueArray.length == 0 || (valueArray.length == 1 && valueArray[0].isEmpty())) {
+            return options;
+        }
+
+        DataListCollection rows = getDataListCollection(valueArray, formData, null, null);
+
+        if (rows != null && !rows.isEmpty()) {
+            String displayField = getPropertyString("displayField");
+
+            for (Object row : rows) {
+                Map option = new HashMap();
+                option.put(FormUtil.PROPERTY_VALUE, DataListService.evaluateColumnValueFromRow(row, idField));
+                option.put(FormUtil.PROPERTY_LABEL, DataListService.evaluateColumnValueFromRow(row, displayField));
+                options.add(option);
+            }
+        }
+
+        return options;
+    }
+
     protected DataListCollection getDataListCollection(String[] valueArray, FormData formData) {
+        return getDataListCollection(valueArray, formData, null, null);
+    }
+
+
+
+    protected DataListCollection getDataListCollection(String[] valueArray, FormData formData, String keyword, Integer size) {
         DataListCollection rows = null;
   
         AppDefinition appDef = AppUtil.getCurrentAppDefinition();
@@ -340,19 +409,36 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
                 //the query should be `where filter clauses and (existing values or keyword)`
                 String query = "";
                 List<String> values = new ArrayList<String>();
-                if (paramValues != null && paramValues.length > 0 && !(paramValues.length == 1 && paramValues[0].isEmpty())) {
+
+                if (valueArray != null && valueArray.length > 0) {
+                    List<String> placeholders = new ArrayList<String>();
+                    for (String value : valueArray) {
+                        if (value != null && !value.isEmpty()) {
+                            placeholders.add("?");
+                            values.add(value);
+                        }
+                    }
+                    if (!placeholders.isEmpty()) {
+                        query = binder.getColumnName(idField) + " IN (" + String.join(",", placeholders) + ")";
+                    }
+                }
+
+                if (keyword != null && !keyword.trim().isEmpty()) {
+                    if (!query.isEmpty()) {
+                        query += " OR ";
+                    }
+                    query += "LOWER(" + binder.getColumnName(getPropertyString("displayField")) + ") LIKE ?";
+                    values.add("%" + keyword.trim().toLowerCase(Locale.ROOT) + "%");
+                }
+
+
+                if (paramValues != null && paramName != null && paramName.length > 0 && paramValues.length > 0 && !(paramValues.length == 1 && paramValues[0].isEmpty())) {
                     String column = binder.getColumnName(paramName[0]);
-                    List<String> conditions = new ArrayList<>();
+                    List<String> conditions = new ArrayList<String>();
 
                     for (String v : paramValues) {
-                        if (!v.isEmpty()) {
-                            conditions.add(
-                                "(" + column + " = ? " +
-                                "OR " + column + " LIKE ? " +
-                                "OR " + column + " LIKE ? " +
-                                "OR " + column + " LIKE ?)"
-                            );
-
+                        if (v != null && !v.isEmpty()) {
+                            conditions.add("(" + column + " = ? OR " + column + " LIKE ? OR " + column + " LIKE ? OR " + column + " LIKE ?)");
                             values.add(v);
                             values.add(v + ";%");
                             values.add("%;" + v + ";%");
@@ -360,9 +446,17 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
                         }
                     }
 
-                    query = String.join(" OR ", conditions);
+                    if (!conditions.isEmpty()) {
+                        String paramQuery = "(" + String.join(" OR ", conditions) + ")";
+
+                        if (!query.isEmpty()) {
+                            query = "(" + query + ") AND " + paramQuery;
+                        } else {
+                            query = paramQuery;
+                        }
+                    }
                 }
-                
+
                 if (!query.isEmpty()) {
                     DataListFilterQueryObject queryObject = new DataListFilterQueryObject();
                     queryObject.setOperator("AND");
@@ -371,10 +465,38 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
                     queries.add(queryObject);
                 }
 
-                rows = binder.getData(dataList, binder.getProperties(), queries.toArray(new DataListFilterQueryObject[0]), null, null, null, null);
+                rows = binder.getData(dataList, binder.getProperties(), queries.toArray(new DataListFilterQueryObject[0]), null, null, null, size);
             }
         }
         return rows;
+    }
+
+    public Collection<Map> getAjaxOptionMap(String[] valueArray, String keyword, FormData formData) {
+        Collection<Map> options = new ArrayList<Map>();
+
+        DataListCollection rows = getDataListCollection(valueArray, formData, keyword, 500);
+
+        if (rows != null && !rows.isEmpty()) {
+            String displayField = getPropertyString("displayField");
+
+            for (Object row : rows) {
+                Map option = new HashMap();
+
+                option.put(
+                        FormUtil.PROPERTY_VALUE,
+                        DataListService.evaluateColumnValueFromRow(row, idField)
+                );
+
+                option.put(
+                        FormUtil.PROPERTY_LABEL,
+                        DataListService.evaluateColumnValueFromRow(row, displayField)
+                );
+
+                options.add(option);
+            }
+        }
+
+        return options;
     }
  
     public static Form getForm(String formDefId) {
@@ -430,7 +552,13 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
         String pluginName = request.getParameter("pluginName");
 //        LogUtil.info(getClass().getName(), "webService Params - " + new JSONObject(request.getParameterMap()));
 
- 
+
+        String action = SecurityUtil.validateStringInput(request.getParameter("action"));
+        if ("ajaxSearch".equals(action)) {
+            handleAjaxSearch(request, response);
+            return;
+        }
+
         if (pluginName.equalsIgnoreCase(getClassName())) {
             String formDefId = "";
             JsonObject jsonObject = JsonParser.parseString(result).getAsJsonObject();
@@ -503,6 +631,50 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
                 response.getWriter().write(jsonResults);
             }
         }
+    }
+
+
+    private void handleAjaxSearch(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        AppDefinition appDef = AppUtil.getCurrentAppDefinition();
+
+        String paramName = SecurityUtil.validateStringInput(request.getParameter("_paramName"));
+        String listId = SecurityUtil.validateStringInput(request.getParameter("_listId"));
+
+        String nonce = request.getParameter("_n");
+
+        if (!SecurityUtil.verifyNonce(
+                nonce,
+                new String[]{
+                        "DynamicOptionsSelectboxAjax",
+                        appDef.getAppId(),
+                        appDef.getVersion().toString(),
+                        paramName,
+                        listId
+                })) {
+
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
+
+        setProperty("listId", listId);
+        setProperty("idField", SecurityUtil.validateStringInput(request.getParameter("_idField")));
+        setProperty("displayField", SecurityUtil.validateStringInput(request.getParameter("_displayField")));
+
+        String keyword = StringUtil.stripAllHtmlTag(request.getParameter("_keyword"));
+
+        Collection<Map> optionMap = getAjaxOptionMap(null, keyword, null);
+
+        JSONArray jsonArray = new JSONArray();
+
+        if (optionMap != null) {
+            for (Map option : optionMap) {
+                jsonArray.put(option);
+            }
+        }
+
+        response.setContentType("application/json");
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write(jsonArray.toString());
     }
 
     protected FormData getFormData(String json, String recordId, String processId, Form form) {

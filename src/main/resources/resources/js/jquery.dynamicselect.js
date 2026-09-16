@@ -1,13 +1,261 @@
-(function( $ ){
+(function($) {
     var dialogbox;
     var contextPath;
-    
+
     var methods = {
 
         init: function(options) {
+
+            var ajaxTimer = null;
+            var ajaxRequest = null;
+            var latestKeyword = "";
+
+            var bindAjaxSearch = function(element) {
+                var chosenContainer = element.next(".chosen-container");
+                var searchInput = chosenContainer.find(".chosen-search input, .search-field input");
+
+                searchInput
+                    .off("input.dynamicAjaxSearch")
+                    .on("input.dynamicAjaxSearch", function() {
+
+                        // Exact value typed by user.
+                        // Do NOT trim or modify it here.
+                        var keyword = $(this).val();
+
+                        latestKeyword = keyword;
+
+                        if (ajaxTimer) {
+                            clearTimeout(ajaxTimer);
+                        }
+
+                        // Trim only for minimum character validation.
+                        if ($.trim(keyword).length < options.minTermLength) {
+                            if (ajaxRequest) {
+                                ajaxRequest.abort();
+                                ajaxRequest = null;
+                            }
+                            return;
+                        }
+
+                        ajaxTimer = setTimeout(function() {
+
+                            if (ajaxRequest) {
+                                ajaxRequest.abort();
+                            }
+
+                            // Send exact typed value.
+                            loadAjaxOptions(element, keyword);
+
+                        }, options.ajaxDelay);
+                    });
+            };
+
+            var initAjaxSearch = function(element) {
+                bindAjaxSearch(element);
+            };
+
+            var loadAjaxOptions = function(element, keyword) {
+                var params = "";
+
+                if (options.requestParams !== undefined) {
+                    params = FormUtil.getFieldsAsUrlQueryString(
+                        options.requestParams,
+                        element.closest("div.subform-container")
+                    );
+
+                    if (params !== "") {
+                        params = "?" + params;
+                    }
+                }
+
+                ajaxRequest = $.ajax({
+                    url: options.contextPath
+                        + "/web/json/app/"
+                        + options.appId
+                        + "/"
+                        + options.appVersion
+                        + "/plugin/org.joget.marketplace.DynamicOptionsSelectbox/service"
+                        + params,
+
+                    method: "POST",
+                    dataType: "json",
+
+                    data: {
+                        action: "ajaxSearch",
+                        _paramName: options.fieldName,
+                        _n: options.nonce,
+                        _listId: options.listId,
+                        _idField: options.idField,
+                        _displayField: options.displayField,
+                        _keyword: keyword
+                    },
+
+                    success: function(data) {
+
+                        /*
+                         * Ignore old AJAX responses.
+                         *
+                         * Example:
+                         * Request was sent for "man"
+                         * but user has already typed "manjinder ".
+                         */
+                        if (keyword !== latestKeyword) {
+                            return;
+                        }
+
+                        renderAjaxOptions(element, data);
+
+                        ajaxRequest = null;
+                    },
+
+                    error: function(xhr, status, error) {
+                        if (status !== "abort") {
+                            console.error("DynamicSelect AJAX Search Error:", error);
+                            console.error("Response:", xhr.responseText);
+                        }
+
+                        ajaxRequest = null;
+                    }
+                });
+            };
+
+            var renderAjaxOptions = function(element, data) {
+                var selectedValues = element.val();
+
+                if (!Array.isArray(selectedValues)) {
+                    selectedValues = selectedValues ? [selectedValues] : [];
+                }
+
+                /*
+                 * IMPORTANT:
+                 *
+                 * Do NOT read the Chosen input here.
+                 * Do NOT modify latestKeyword here.
+                 *
+                 * latestKeyword must always represent
+                 * exactly what the user typed.
+                 */
+
+                // Remove old AJAX options.
+                // Preserve placeholder and selected options.
+                element.find("option").each(function() {
+                    var option = $(this);
+                    var value = option.val();
+
+                    if (value !== "" && $.inArray(value, selectedValues) === -1) {
+                        option.remove();
+                    }
+                });
+
+                // Add new AJAX options.
+                if ($.isArray(data)) {
+
+                    $.each(data, function(index, item) {
+
+                        if (!item) {
+                            return;
+                        }
+
+                        var value = item.value;
+                        var label = item.label;
+
+                        if (value === undefined || value === null || value === "") {
+                            return;
+                        }
+
+                        if (label === undefined || label === null) {
+                            label = value;
+                        }
+
+                        var exists = element.find("option").filter(function() {
+                            return $(this).val() == value;
+                        }).length > 0;
+
+                        if (!exists) {
+                            var option = $("<option></option>");
+
+                            option.attr("value", value);
+                            option.attr("html", label);
+                            option.text(label);
+
+                            element.append(option);
+                        }
+                    });
+                }
+
+                /*
+                 * Save exact text before Chosen refreshes.
+                 */
+                var typedValue = latestKeyword;
+
+                /*
+                 * Chosen rebuilds its internal UI.
+                 */
+                element.trigger("chosen:updated");
+
+                /*
+                 * Wait until Chosen has finished rebuilding.
+                 */
+                setTimeout(function() {
+
+                    var chosenContainer = element.next(".chosen-container");
+                    var input = chosenContainer.find(".chosen-search input, .search-field input");
+                    var chosen = element.data("chosen");
+
+                    /*
+                     * Restore exact user text.
+                     * Includes spaces and exact casing.
+                     */
+                    input.val(typedValue);
+
+                    if (chosen && chosen.search_field) {
+                        chosen.search_field.val(typedValue);
+                    }
+
+                    /*
+                     * Do not allow placeholder to replace typed text.
+                     */
+                    if (typedValue.length > 0) {
+                        input.attr("placeholder", "");
+
+                        if (chosen && chosen.search_field) {
+                            chosen.search_field.attr("placeholder", "");
+                        }
+                    }
+
+                    /*
+                     * chosen:updated can recreate the input,
+                     * therefore bind AJAX again.
+                     */
+                    bindAjaxSearch(element);
+
+                    /*
+                     * Focus input again.
+                     */
+                    input.focus();
+
+                    /*
+                     * Keep cursor at the end.
+                     */
+                    if (
+                        input.length
+                        && input[0]
+                        && typeof input[0].setSelectionRange === "function"
+                    ) {
+                        var length = typedValue.length;
+
+                        input[0].setSelectionRange(length, length);
+                    }
+
+                }, 0);
+            };
+
             return this.each(function() {
+
                 var element = $(this);
+
                 contextPath = options.contextPath;
+
                 $(this).data('fieldName', options.fieldName);
                 $(this).data('appId', options.appId);
                 $(this).data('appVersion', options.appVersion);
@@ -17,7 +265,7 @@
                 $(this).data('primaryKey', options.primaryKey);
                 $(this).data('idField', options.idField);
                 $(this).data('displayField', options.displayField);
-                $(this).data('type', (options.multiple == "true")? "" : "single");
+                $(this).data('type', (options.multiple == "true") ? "" : "single");
                 $(this).data('requestParams', options.requestParams);
                 $(this).data('width', options.width);
                 $(this).data('height', options.height);
@@ -26,19 +274,25 @@
                 $(this).data('buttonPrimary', options.buttonPrimary);
                 $(this).data('buttonInlineStyle', options.buttonInlineStyle);
 
-                // check for settings
+                // Check for read-only setting.
                 var readOnly = false;
+
                 if (options && options.readOnly) {
                     element.attr("readonly", "true");
                     readOnly = true;
                 }
 
-
-                // add chosen
+                // Chosen width.
                 var width = "40%";
-                if (options && options.width !== undefined &&  options.width !== "") {
+
+                if (
+                    options
+                    && options.width !== undefined
+                    && options.width !== ""
+                ) {
                     width = options.width;
                 }
+
                 if ($(window).width() <= 767) {
                     width = "100%";
                 }
@@ -46,86 +300,141 @@
                 if ($("body").hasClass("rtl")) {
                     $(element).addClass("chosen-rtl");
                 }
-                
+
                 var getPlaceholder = function() {
                     var placeholder = "";
+
                     if ($(element).find("option[value=\"\"]").length > 0) {
-                        placeholder = $(element).find("option[value=\"\"]").text();
-                        $(element).find("option[value=\"\"]").text("");
+
+                        placeholder = $(element)
+                            .find("option[value=\"\"]")
+                            .text();
+
+                        $(element)
+                            .find("option[value=\"\"]")
+                            .text("");
                     }
+
                     if (placeholder === "") {
                         placeholder = " ";
                     }
+
                     return placeholder;
                 };
-                
-                $(element).chosen({width: "100%", placeholder_text : getPlaceholder()});
 
-                if (readOnly) {
-                    $(element).prop("disabled", true).trigger("chosen:updated").prop("disabled", false);
+                // Initialize Chosen.
+                $(element).chosen({
+                    width: "100%",
+                    placeholder_text: getPlaceholder()
+                });
+
+                /*
+                 * AJAX search only when enabled.
+                 */
+                if (options.ajaxLoading === "true") {
+                    initAjaxSearch(element);
                 }
 
+                if (readOnly) {
+                    $(element)
+                        .prop("disabled", true)
+                        .trigger("chosen:updated")
+                        .prop("disabled", false);
+                }
 
                 var wrapper = element.closest(".dynamicselect_addbutton");
 
-                wrapper.off("click.dynamicselectActionMain").on("click.dynamicselectActionMain", ".dynamic-action-main", function(e) {
-                    e.preventDefault();
-                    e.stopPropagation();
+                wrapper
+                    .off("click.dynamicselectActionMain")
+                    .on(
+                        "click.dynamicselectActionMain",
+                        ".dynamic-action-main",
+                        function(e) {
 
-                    var menu = $(this).closest(".dynamic-action-wrapper").find(".dynamic-action-menu");
+                            e.preventDefault();
+                            e.stopPropagation();
 
-                    $(".dynamic-action-menu").not(menu).hide();
-                    menu.toggle();
+                            var menu = $(this)
+                                .closest(".dynamic-action-wrapper")
+                                .find(".dynamic-action-menu");
 
-                    return false;
-                });
+                            $(".dynamic-action-menu")
+                                .not(menu)
+                                .hide();
 
-                wrapper.off("click.dynamicselectActionItem").on("click.dynamicselectActionItem", ".dynamic-action-item", function(e) {
-                    e.preventDefault();
-                    e.stopPropagation();
+                            menu.toggle();
 
-                    var action = {
-                        formDefId: $(this).attr("data-formdefid"),
-                        nonce: $(this).attr("data-nonce"),
-                        json: $(this).attr("data-json")
-                    };
+                            return false;
+                        }
+                    );
 
-                    // console.log("Selected dynamic action:", action);
+                wrapper
+                    .off("click.dynamicselectActionItem")
+                    .on(
+                        "click.dynamicselectActionItem",
+                        ".dynamic-action-item",
+                        function(e) {
 
-                    $(this).closest(".dynamic-action-menu").hide();
+                            e.preventDefault();
+                            e.stopPropagation();
 
-                    methods.popupForm.call(element, action);
+                            var action = {
+                                formDefId: $(this).attr("data-formdefid"),
+                                nonce: $(this).attr("data-nonce"),
+                                json: $(this).attr("data-json")
+                            };
 
-                    $(".boxy-wrapper .close").focus();
+                            $(this)
+                                .closest(".dynamic-action-menu")
+                                .hide();
 
-                    return false;
-                });
+                            methods.popupForm.call(element, action);
 
-                $(document).off("click.dynamicselectActionClose").on("click.dynamicselectActionClose", function() {
-                    $(".dynamic-action-menu").hide();
-                });
+                            $(".boxy-wrapper .close").focus();
 
-                // refresh
+                            return false;
+                        }
+                    );
+
+                $(document)
+                    .off("click.dynamicselectActionClose")
+                    .on("click.dynamicselectActionClose", function() {
+                        $(".dynamic-action-menu").hide();
+                    });
+
+                // Refresh selected values display.
                 methods.refresh.apply(element);
             });
         },
-        
+
         getFrameId: function(id) {
             return "popupSelectFrame_" + id;
         },
-        
-        initPopupDialog: function(args){
-            
-            var frameId = methods.getFrameId($(this).attr("id"));
+
+        initPopupDialog: function(args) {
+
+            var frameId = methods.getFrameId(
+                $(this).attr("id")
+            );
 
             var width = $(this).data('width');
             var height = $(this).data('height');
-            JPopup.create(frameId, args.title, width, height);
+
+            JPopup.create(
+                frameId,
+                args.title,
+                width,
+                height
+            );
         },
 
         popupForm: function(action) {
+
             var element = $(this);
-            var frameId = methods.getFrameId(element.attr("id"));
+
+            var frameId = methods.getFrameId(
+                element.attr("id")
+            );
 
             var width = element.data('width');
             var height = element.data('height');
@@ -134,84 +443,152 @@
             var nonce = action.nonce;
             var json = action.json;
 
-            var url = contextPath + '/web/app/' + element.data('appId') + '/' + element.data('appVersion') + '/form/embed?_submitButtonLabel=Submit' + UI.userviewThemeParams();
+            var url = contextPath
+                + '/web/app/'
+                + element.data('appId')
+                + '/'
+                + element.data('appVersion')
+                + '/form/embed?_submitButtonLabel=Submit'
+                + UI.userviewThemeParams();
 
             var vars = {
-                _callback : element.attr("id") + "___" + formDefId,
-                _setting : "{}",
-                _nonce : nonce,
-                _json : json
+                _callback: element.attr("id") + "___" + formDefId,
+                _setting: "{}",
+                _nonce: nonce,
+                _json: json
             };
 
             if (element.data('additionalFields')) {
-                vars._additionalFields = JSON.stringify(element.data('additionalFields'));
+                vars._additionalFields = JSON.stringify(
+                    element.data('additionalFields')
+                );
             }
 
-            // console.log("Opening popup form:", formDefId);
-            // console.log("Popup vars:", vars);
-
-            JPopup.show(frameId, url, vars, "", width, height);
+            JPopup.show(
+                frameId,
+                url,
+                vars,
+                "",
+                width,
+                height
+            );
         },
-        
+
         add: function() {
+
             return this.each(function() {
+
                 var methodName = $(this).attr('id');
-                methods.popupForm.call(this, methodName);
+
+                methods.popupForm.call(
+                    this,
+                    methodName
+                );
             });
         },
 
-        submitForm: function (args) {
-            var element = $(this);
-            var frameId = methods.getFrameId(element.attr("id"));
+        submitForm: function(args) {
 
+            var element = $(this);
+
+            var frameId = methods.getFrameId(
+                element.attr("id")
+            );
 
             $.ajax({
                 type: "POST",
                 data: args,
-                dataType : "json",
-                url: contextPath + '/web/json/app/' + element.data('appId') + '/' + element.data('appVersion') + '/plugin/org.joget.marketplace.DynamicOptionsSelectbox/service',
+                dataType: "json",
+
+                url: contextPath
+                    + '/web/json/app/'
+                    + element.data('appId')
+                    + '/'
+                    + element.data('appVersion')
+                    + '/plugin/org.joget.marketplace.DynamicOptionsSelectbox/service',
+
                 success: function(response) {
-                    // console.log("AJAX response:", response);
 
                     if (response.result === "rowAdded") {
-                        JPopup.hide(frameId);
-                    } else if (response.result === "failed") {
+
                         JPopup.hide(frameId);
 
-                        var button = element.closest(".dynamicselect_addbutton").find(".dynamic-action-main");
-                        button.after("<div style='color: red;' class='col-sm-auto error-message'>Error adding record.</div>");
+                    } else if (response.result === "failed") {
+
+                        JPopup.hide(frameId);
+
+                        var button = element
+                            .closest(".dynamicselect_addbutton")
+                            .find(".dynamic-action-main");
+
+                        button.after(
+                            "<div style='color: red;' class='col-sm-auto error-message'>"
+                            + "Error adding record."
+                            + "</div>"
+                        );
                     }
                 },
+
                 error: function(xhr, status, error) {
-                    console.error("DynamicSelect submitForm AJAX Error:", error);
-                    console.error("Response:", xhr.responseText);
+
+                    console.error(
+                        "DynamicSelect submitForm AJAX Error:",
+                        error
+                    );
+
+                    console.error(
+                        "Response:",
+                        xhr.responseText
+                    );
 
                     JPopup.hide(frameId);
 
-                    var button = element.closest(".dynamicselect_addbutton").find(".dynamic-action-main");
-                    button.after("<div style='color: red;' class='col-sm-auto error-message'>Error adding record.</div>");
+                    var button = element
+                        .closest(".dynamicselect_addbutton")
+                        .find(".dynamic-action-main");
+
+                    button.after(
+                        "<div style='color: red;' class='col-sm-auto error-message'>"
+                        + "Error adding record."
+                        + "</div>"
+                    );
                 }
             });
         },
 
         addOption: function(args) {
+
             return this.each(function() {
-                // console.log("========== DynamicSelect addOption Called ==========");
 
                 var element = $(this);
 
                 if (!args || !args.result) {
-                    console.error("No callback result found.");
+                    console.error(
+                        "No callback result found."
+                    );
                     return;
                 }
 
                 var obj = [];
 
                 try {
-                    obj = [JSON.parse(args.result)];
+
+                    obj = [
+                        JSON.parse(args.result)
+                    ];
+
                 } catch (e) {
-                    console.error("Unable to parse callback result:", e);
-                    console.error("Raw result:", args.result);
+
+                    console.error(
+                        "Unable to parse callback result:",
+                        e
+                    );
+
+                    console.error(
+                        "Raw result:",
+                        args.result
+                    );
+
                     return;
                 }
 
@@ -226,128 +603,243 @@
                     value = row[idField];
                 }
 
-                if (!value || $.trim(value) === "") {
+                if (
+                    !value
+                    || $.trim(value) === ""
+                ) {
                     value = row.id;
                 }
 
-                if (!value || $.trim(value) === "") {
-                    console.error("Unable to resolve option value.");
+                if (
+                    !value
+                    || $.trim(value) === ""
+                ) {
+                    console.error(
+                        "Unable to resolve option value."
+                    );
                     return;
                 }
 
                 var label = "";
 
-                if (displayField && displayField !== "") {
+                if (
+                    displayField
+                    && displayField !== ""
+                ) {
                     label = row[displayField];
                 }
 
-                if (!label || $.trim(label) === "") {
+                if (
+                    !label
+                    || $.trim(label) === ""
+                ) {
+
                     if (row.client_type === "I") {
+
                         label = $.trim(
-                            (row.first_name || "") + " " +
-                            (row.middle_name || "") + " " +
-                            (row.last_name || "")
+                            (row.first_name || "")
+                            + " "
+                            + (row.middle_name || "")
+                            + " "
+                            + (row.last_name || "")
                         );
                     }
                 }
 
-                if (!label || $.trim(label) === "") {
-                    label = row.client_name ||
-                        row.organization_name ||
-                        row.company_name ||
-                        row.name ||
-                        value;
+                if (
+                    !label
+                    || $.trim(label) === ""
+                ) {
+
+                    label =
+                        row.client_name
+                        || row.organization_name
+                        || row.company_name
+                        || row.name
+                        || value;
                 }
 
-                // console.log("Resolved value:", value);
-                // console.log("Resolved label:", label);
+                var existingOption = element
+                    .find("option")
+                    .filter(function() {
+                        return $(this).val() == value;
+                    });
 
-                if (element.find("option[value='" + value + "']").length === 0) {
+                if (existingOption.length === 0) {
+
                     var option = $("<option></option>");
-                    option.attr("value", value);
-                    option.attr("html", label);
+
+                    option.attr(
+                        "value",
+                        value
+                    );
+
+                    option.attr(
+                        "html",
+                        label
+                    );
+
                     option.text(label);
+
                     element.append(option);
                 }
 
                 var val = element.val();
 
-                if (typeof val === "string" && val !== "") {
-                    val = element.attr("multiple") ? [val] : [];
+                if (
+                    typeof val === "string"
+                    && val !== ""
+                ) {
+
+                    val = element.attr("multiple")
+                        ? [val]
+                        : [];
+
                 } else if (!val) {
+
                     val = [];
                 }
 
-                if ($.inArray(value, val) === -1) {
+                if (
+                    $.inArray(value, val) === -1
+                ) {
                     val.push(value);
                 }
 
                 element.val(val);
-                element.trigger("chosen:updated");
-                element.trigger("change");
 
-                methods.refresh.apply(element);
+                element.trigger(
+                    "chosen:updated"
+                );
 
-                $("[name='" + element.data("fieldName") + "']").trigger("change");
+                element.trigger(
+                    "change"
+                );
+
+                methods.refresh.apply(
+                    element
+                );
+
+                $(
+                    "[name='"
+                    + element.data("fieldName")
+                    + "']"
+                ).trigger("change");
             });
         },
 
         refresh: function() {
+
             return this.each(function() {
+
                 var element = $(this);
+
                 var elementId = element.attr("id");
+
                 var readOnly = element.attr("readonly");
 
-                var selectorItems = element.closest(".dynamicselect_addbutton").next(".selector_element").find(".selector_items");
+                var selectorItems = element
+                    .closest(".dynamicselect_addbutton")
+                    .next(".selector_element")
+                    .find(".selector_items");
 
                 selectorItems.empty();
 
-                element.children("option:selected").each(function(index, el) {
-                    var value = $(el).val();
-                    var label = $(el).attr("html");
+                element
+                    .children("option:selected")
+                    .each(function(index, el) {
 
-                    if (!label || label === '') {
-                        label = $(el).text();
-                    }
+                        var value = $(el).val();
 
-                    var span = '<span class="selector_item">';
+                        var label = $(el).attr("html");
 
-                    if (!readOnly) {
-                        span += '<a class="selector_remove" href="#">x</a>';
-                    }
+                        if (
+                            !label
+                            || label === ''
+                        ) {
+                            label = $(el).text();
+                        }
 
-                    if (readOnly) {
-                        span += '<input type="hidden" class="selector_id" id="' + elementId + '" name="' + element.data("fieldName") + '" />';
-                    }
+                        var span =
+                            '<span class="selector_item">';
 
-                    span += '<span class="selector_label">' + label + '</span></span>';
+                        if (!readOnly) {
 
-                    var s = $(span);
+                            span +=
+                                '<a class="selector_remove" href="#">x</a>';
+                        }
 
-                    if (readOnly) {
-                        s.find("input").attr("value", value);
-                    } else {
-                        s.find(".selector_label").attr("option-value", value);
-                    }
+                        if (readOnly) {
 
-                    selectorItems.append(s);
-                });
+                            span +=
+                                '<input type="hidden" class="selector_id" id="'
+                                + elementId
+                                + '" name="'
+                                + element.data("fieldName")
+                                + '" />';
+                        }
+
+                        span +=
+                            '<span class="selector_label">'
+                            + label
+                            + '</span></span>';
+
+                        var s = $(span);
+
+                        if (readOnly) {
+
+                            s.find("input")
+                                .attr(
+                                    "value",
+                                    value
+                                );
+
+                        } else {
+
+                            s.find(".selector_label")
+                                .attr(
+                                    "option-value",
+                                    value
+                                );
+                        }
+
+                        selectorItems.append(s);
+                    });
             });
         }
 
     };
 
-    $.fn.dynamicselect = function( method ) {
+    $.fn.dynamicselect = function(method) {
 
-        if ( methods[method] ) {
-            return methods[method].apply( this, Array.prototype.slice.call( arguments, 1 ));
-        } else if ( typeof method === 'object' || ! method ) {
-            return methods.init.apply( this, arguments );
+        if (methods[method]) {
+
+            return methods[method].apply(
+                this,
+                Array.prototype.slice.call(
+                    arguments,
+                    1
+                )
+            );
+
+        } else if (
+            typeof method === 'object'
+            || !method
+        ) {
+
+            return methods.init.apply(
+                this,
+                arguments
+            );
+
         } else {
-            $.error( 'Method ' +  method + ' does not exist on jQuery.dynamicselect' );
-        }
 
+            $.error(
+                'Method '
+                + method
+                + ' does not exist on jQuery.dynamicselect'
+            );
+        }
     };
 
-})( jQuery );
-
+})(jQuery);
