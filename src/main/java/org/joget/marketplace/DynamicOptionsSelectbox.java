@@ -40,6 +40,7 @@ import org.joget.apps.form.model.FormBinder;
 import org.joget.apps.form.model.FormData;
 import org.joget.apps.form.model.FormRow;
 import org.joget.apps.form.model.FormRowSet;
+import org.joget.apps.form.model.FormStoreBinder;
 import org.joget.apps.form.service.FormService;
 import org.joget.apps.form.service.FormUtil;
 import org.joget.commons.util.FileManager;
@@ -63,7 +64,7 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
 
     @Override
     public String getVersion() {
-        return "8.0.4-Custom";
+        return "8.0.6-Custom";
     }
 
     @Override
@@ -594,6 +595,9 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
                 if (formData != null) {
                     try {
 //                        LogUtil.info(getClass().getName(), new JSONObject(formData.getRequestParams()).toString());
+                        // populate store binder data for grids/subforms (they have their own store binders)
+                        populateChildStoreBinderData(form, form.getStoreBinder(), formData);
+
                         formService.recursiveExecuteFormStoreBinders(form, form, formData);
 
 //                        FormDataDao dao =  (FormDataDao) AppUtil.getApplicationContext().getBean("formDataDao");
@@ -743,6 +747,32 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
         }
 
 
+    }
+
+    /**
+     * The root row is built manually in getFormData, so the format data step that normally fills
+     * the store binder data of child elements with their own store binder (form grids, subforms)
+     * never runs. Run it for those elements so their rows are read from the request params
+     * (e.g. phone_grid_jsonrow_0) and saved by recursiveExecuteFormStoreBinders.
+     */
+    protected void populateChildStoreBinderData(Element parent, FormStoreBinder rootBinder, FormData formData) {
+        Collection<Element> children = parent.getChildren();
+        if (children == null) {
+            return;
+        }
+        for (Element child : children) {
+            FormStoreBinder childBinder = child.getStoreBinder();
+            if (childBinder != null && childBinder != rootBinder) {
+                try {
+                    // executeElementFormatData recurses into the child's own children
+                    FormUtil.executeElementFormatData(child, formData);
+                } catch (Exception e) {
+                    LogUtil.error(getClassName(), e, "Failed to format data for element " + child.getPropertyString("id"));
+                }
+            } else {
+                populateChildStoreBinderData(child, rootBinder, formData);
+            }
+        }
     }
 
     protected Map<String, String> getAdditionalFieldValuesFromRequest(HttpServletRequest request, String result) {
