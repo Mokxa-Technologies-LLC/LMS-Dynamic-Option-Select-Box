@@ -296,7 +296,7 @@ public class DynamicOptionsSelectbox extends SelectBox implements FormBuilderPal
       optionEmpty.put(FormUtil.PROPERTY_LABEL, "");
       options.add(optionEmpty);
         options.add(optionEmpty);
-        DataListCollection rows = getDataListCollection(valueArray, formData);
+        DataListCollection rows = getDataListCollection(null, formData);
         if (rows != null && !rows.isEmpty()) {
             String displayField = getPropertyString("displayField");
             if (idField != null && displayField != null) {
